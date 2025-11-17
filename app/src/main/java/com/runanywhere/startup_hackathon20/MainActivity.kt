@@ -1,20 +1,29 @@
 package com.runanywhere.startup_hackathon20
 
 import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.runanywhere.startup_hackathon20.ui.theme.Startup_hackathon20Theme
+import com.runanywhere.startup_hackathon20.ui.theme.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,15 +46,45 @@ fun ChatScreen(viewModel: ChatViewModel = viewModel()) {
     val downloadProgress by viewModel.downloadProgress.collectAsState()
     val currentModelId by viewModel.currentModelId.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
+    val selectedMode by viewModel.selectedMode.collectAsState()
+    val selectedLanguage by viewModel.selectedLanguage.collectAsState()
 
     var inputText by remember { mutableStateOf("") }
     var showModelSelector by remember { mutableStateOf(false) }
+    var showLanguageMenu by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("AI Chat") },
+                title = { Text("CodeAIde") },
                 actions = {
+                    // Language selector dropdown
+                    Box {
+                        TextButton(onClick = { showLanguageMenu = !showLanguageMenu }) {
+                            Text(selectedLanguage.displayName)
+                        }
+                        DropdownMenu(
+                            expanded = showLanguageMenu,
+                            onDismissRequest = { showLanguageMenu = false }
+                        ) {
+                            ProgrammingLanguage.values().forEach { language ->
+                                DropdownMenuItem(
+                                    text = { Text(language.displayName) },
+                                    onClick = {
+                                        viewModel.setLanguage(language)
+                                        showLanguageMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Clear chat button
+                    IconButton(onClick = { viewModel.clearChat() }) {
+                        Icon(Icons.Default.Clear, contentDescription = "Clear Chat")
+                    }
+
+                    // Models button
                     TextButton(onClick = { showModelSelector = !showModelSelector }) {
                         Text("Models")
                     }
@@ -80,6 +119,12 @@ fun ChatScreen(viewModel: ChatViewModel = viewModel()) {
                 }
             }
 
+            // Mode selector (FilterChips)
+            ModeSelector(
+                selectedMode = selectedMode,
+                onModeSelected = { mode -> viewModel.setMode(mode) }
+            )
+
             // Model selector (collapsible)
             if (showModelSelector) {
                 ModelSelector(
@@ -100,6 +145,16 @@ fun ChatScreen(viewModel: ChatViewModel = viewModel()) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Welcome message if chat is empty
+                if (messages.isEmpty()) {
+                    item {
+                        WelcomeCard(
+                            selectedMode = selectedMode,
+                            selectedLanguage = selectedLanguage
+                        )
+                    }
+                }
+
                 items(messages) { message ->
                     MessageBubble(message)
                 }
@@ -123,8 +178,9 @@ fun ChatScreen(viewModel: ChatViewModel = viewModel()) {
                     value = inputText,
                     onValueChange = { inputText = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Type a message...") },
-                    enabled = !isLoading && currentModelId != null
+                    placeholder = { Text(PromptTemplates.getPlaceholder(selectedMode)) },
+                    enabled = !isLoading && currentModelId != null,
+                    maxLines = 5
                 )
 
                 Button(
@@ -145,6 +201,8 @@ fun ChatScreen(viewModel: ChatViewModel = viewModel()) {
 
 @Composable
 fun MessageBubble(message: ChatMessage) {
+    val context = LocalContext.current
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -155,16 +213,51 @@ fun MessageBubble(message: ChatMessage) {
         )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = if (message.isUser) "You" else "AI",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (message.isUser) "You" else "CodeAIde",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Copy button for AI responses
+                if (!message.isUser) {
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = ClipData.newPlainText("AI Response", message.text)
+                            clipboard.setPrimaryClip(clip)
+                        },
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Copy", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = message.text,
-                style = MaterialTheme.typography.bodyMedium
-            )
+
+            // Format text with code blocks if present
+            if (message.hasCode) {
+                val formattedText = CodeFormatter.format(
+                    text = message.text,
+                    codeColor = CodeTextColor,
+                    regularColor = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = formattedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
         }
     }
 }
@@ -273,6 +366,133 @@ fun ModelItem(
                     ) {
                         Text("Load")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WelcomeCard(
+    selectedMode: TeachingMode,
+    selectedLanguage: ProgrammingLanguage
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "👨‍💻 Welcome to CodeAIde!",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Your AI-powered ${selectedLanguage.displayName} tutor",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "Current Mode: ${selectedMode.displayName}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Mode description
+            val modeDescription = when (selectedMode) {
+                TeachingMode.EXPLAIN -> "Get clear explanations of code concepts and syntax"
+                TeachingMode.DEBUG -> "Find and fix bugs in your code with guided help"
+                TeachingMode.PRACTICE -> "Generate practice problems to improve your skills"
+                TeachingMode.QUICK_HELP -> "Get quick answers to your coding questions"
+            }
+
+            Text(
+                text = modeDescription,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Quick starter prompts
+            Text(
+                text = "Try asking:",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val starterPrompts = PromptTemplates.getStarterPrompts(selectedMode, selectedLanguage)
+            starterPrompts.take(3).forEach { prompt ->
+                Text(
+                    text = "• $prompt",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "✨ 100% on-device • Private • Works offline",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModeSelector(
+    selectedMode: TeachingMode,
+    onModeSelected: (TeachingMode) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                text = "Teaching Mode",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(TeachingMode.values()) { mode ->
+                    FilterChip(
+                        selected = selectedMode == mode,
+                        onClick = { onModeSelected(mode) },
+                        label = { Text(mode.displayName) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = when (mode) {
+                                TeachingMode.EXPLAIN -> ExplainModeColor
+                                TeachingMode.DEBUG -> DebugModeColor
+                                TeachingMode.PRACTICE -> PracticeModeColor
+                                TeachingMode.QUICK_HELP -> QuickHelpModeColor
+                            }
+                        )
+                    )
                 }
             }
         }

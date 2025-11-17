@@ -12,7 +12,8 @@ import kotlinx.coroutines.launch
 // Simple Message Data Class
 data class ChatMessage(
     val text: String,
-    val isUser: Boolean
+    val isUser: Boolean,
+    val hasCode: Boolean = false  // Flag for code formatting
 )
 
 // ViewModel
@@ -36,6 +37,13 @@ class ChatViewModel : ViewModel() {
     private val _statusMessage = MutableStateFlow<String>("Initializing...")
     val statusMessage: StateFlow<String> = _statusMessage
 
+    // CodeAIde specific state
+    private val _selectedMode = MutableStateFlow(TeachingMode.EXPLAIN)
+    val selectedMode: StateFlow<TeachingMode> = _selectedMode
+
+    private val _selectedLanguage = MutableStateFlow(ProgrammingLanguage.PYTHON)
+    val selectedLanguage: StateFlow<ProgrammingLanguage> = _selectedLanguage
+
     init {
         loadAvailableModels()
     }
@@ -45,7 +53,7 @@ class ChatViewModel : ViewModel() {
             try {
                 val models = listAvailableModels()
                 _availableModels.value = models
-                _statusMessage.value = "Ready - Please download and load a model"
+                _statusMessage.value = "Mode: ${_selectedMode.value.displayName} | Language: ${_selectedLanguage.value.displayName}"
             } catch (e: Exception) {
                 _statusMessage.value = "Error loading models: ${e.message}"
             }
@@ -93,24 +101,34 @@ class ChatViewModel : ViewModel() {
         }
 
         // Add user message
-        _messages.value += ChatMessage(text, isUser = true)
+        _messages.value += ChatMessage(text, isUser = true, hasCode = CodeFormatter.looksLikeCode(text))
 
         viewModelScope.launch {
             _isLoading.value = true
 
             try {
+                // Format prompt based on selected mode and language
+                val formattedPrompt = PromptTemplates.formatUserPrompt(
+                    mode = _selectedMode.value,
+                    language = _selectedLanguage.value,
+                    userInput = text
+                )
+
                 // Generate response with streaming
                 var assistantResponse = ""
-                RunAnywhere.generateStream(text).collect { token ->
+                RunAnywhere.generateStream(formattedPrompt).collect { token ->
                     assistantResponse += token
 
                     // Update assistant message in real-time
                     val currentMessages = _messages.value.toMutableList()
+                    val hasCode = CodeFormatter.hasCodeBlocks(assistantResponse) ||
+                                 CodeFormatter.looksLikeCode(assistantResponse)
+
                     if (currentMessages.lastOrNull()?.isUser == false) {
                         currentMessages[currentMessages.lastIndex] =
-                            ChatMessage(assistantResponse, isUser = false)
+                            ChatMessage(assistantResponse, isUser = false, hasCode = hasCode)
                     } else {
-                        currentMessages.add(ChatMessage(assistantResponse, isUser = false))
+                        currentMessages.add(ChatMessage(assistantResponse, isUser = false, hasCode = hasCode))
                     }
                     _messages.value = currentMessages
                 }
@@ -120,6 +138,20 @@ class ChatViewModel : ViewModel() {
 
             _isLoading.value = false
         }
+    }
+
+    fun setMode(mode: TeachingMode) {
+        _selectedMode.value = mode
+        _statusMessage.value = "Mode: ${mode.displayName} | Language: ${_selectedLanguage.value.displayName}"
+    }
+
+    fun setLanguage(language: ProgrammingLanguage) {
+        _selectedLanguage.value = language
+        _statusMessage.value = "Mode: ${_selectedMode.value.displayName} | Language: ${language.displayName}"
+    }
+
+    fun clearChat() {
+        _messages.value = emptyList()
     }
 
     fun refreshModels() {
